@@ -2,55 +2,14 @@
 
 适用于 **OpenWrt 23.05 / 24.10 / ImmortalWrt 25.12**（同时兼容 `opkg` 与 `apk`）的极简 LuCI 无线漫游插件（纯 LuCI JS 视图 + UCI + procd + POSIX Shell，零 Lua / 第三方依赖）。
 
-## 核心原理
-
-只要局域网内多台 OpenWrt / ImmortalWrt 路由器满足：
-1. 处于同一二层局域网（例如有线 Mesh / 主路由 + AP 桥接）。
-2. Wi-Fi 名称（SSID）、密码和加密方式完全相同。
-3. 安装了完整版 `wpad`（如 `wpad-mbedtls`、`wpad-openssl`、`wpad-wolfssl` 或 `wpad`）。
-
-在插件页面开启 **「启用简单Mesh」** 并点击 **「保存并应用」** 后，后台脚本 `/usr/bin/simplemesh-apply` 会自动遍历 `/etc/config/wireless` 中所有已启用的 `mode='ap'` 接口：
-- **自动计算一致的 `mobility_domain`**：对 `ssid` 字符串计算 MD5 哈希并取前 4 位十六进制字符（`printf '%s' "$ssid" | md5sum | cut -c1-4`）。多台路由器只要 SSID 相同，生成的 `mobility_domain` 绝对一致。
-- **802.11r（快速漫游 FT）**：写入 `ieee80211r='1'`、`mobility_domain`、`ft_over_ds`（默认 `0`）、`ft_psk_generate_local='1'`（自动跳过无密码/OWE 接口）。
-- **802.11k（邻居报告 RRM）**：写入 `ieee80211k='1'`、`rrm_neighbor_report='1'`、`rrm_beacon_report='1'`。
-- **802.11v（BSS 过渡管理 WNM）**：写入 `ieee80211v='1'`、`bss_transition='1'`、`wnm_sleep_mode='1'`、`time_advertisement='2'`。
-- **老旧 2.4GHz 设备兼容模式**：可在「高级选项」中开启 **「仅 5GHz/6GHz 开启 802.11r」**，让 2.4GHz 仅保留 802.11k/v，避免早期智能插座/摄像头等设备无法连接。
-- **关闭清理**：关闭总开关或卸载时，自动清理上述漫游参数并执行 `uci commit wireless && wifi reload`。
-
 ---
 
-## 目录结构
+## 使用方法
 
-```text
-luci-app-simplemesh/
-├── Makefile
-├── install.sh
-├── uninstall.sh
-├── README.md
-├── htdocs/
-│   └── luci-static/
-│       └── resources/
-│           └── view/
-│               └── simplemesh.js
-└── root/
-    ├── etc/
-    │   ├── config/
-    │   │   └── simplemesh
-    │   ├── init.d/
-    │   │   └── simplemesh
-    │   └── uci-defaults/
-    │       └── 99-luci-app-simplemesh
-    └── usr/
-        ├── bin/
-        │   └── simplemesh-apply
-        └── share/
-            ├── luci/
-            │   └── menu.d/
-            │       └── luci-app-simplemesh.json
-            └── rpcd/
-                └── acl.d/
-                    └── luci-app-simplemesh.json
-```
+1. **组网前提**：多台 OpenWrt / ImmortalWrt 路由器通过网线处于同一二层局域网（例如主路由 + 有线 AP / Mesh 节点），各节点 Wi-Fi 名称（SSID）、密码和加密方式保持完全一致。
+2. **开启漫游**：每台路由器进入 **LuCI → 网络 → 简单Mesh**，确认顶部提示无线组件就绪（已安装完整版 `wpad`），勾选 **「启用简单Mesh」** 后点击 **「保存并应用」**。
+3. **验证生效**：页面表格会显示各频段自动生成的相同 `Mobility Domain`，以及 `已启用 (802.11r / 802.11k / 802.11v)` 状态。
+4. **老设备兼容（可选）**：若老旧 2.4GHz 智能插座、摄像头等设备无法连接，可在 **「高级选项」** 中勾选 **「仅 5GHz/6GHz 开启 802.11r」**。
 
 ---
 
@@ -91,6 +50,54 @@ luci-app-simplemesh/
 
 ---
 
+## 核心原理
+
+在插件页面开启 **「启用简单Mesh」** 并点击 **「保存并应用」** 后，后台脚本 `/usr/bin/simplemesh-apply` 会自动遍历 `/etc/config/wireless` 中所有已启用的 `mode='ap'` 接口：
+- **自动计算一致的 `mobility_domain`**：对 `ssid` 字符串计算 MD5 哈希并取前 4 位十六进制字符（`printf '%s' "$ssid" | md5sum | cut -c1-4`）。多台路由器只要 SSID 相同，生成的 `mobility_domain` 绝对一致。
+- **802.11r（快速漫游 FT）**：写入 `ieee80211r='1'`、`mobility_domain`、`ft_over_ds`（默认 `0`）、`ft_psk_generate_local='1'`（自动跳过无密码/OWE 接口）。
+- **802.11k（邻居报告 RRM）**：写入 `ieee80211k='1'`、`rrm_neighbor_report='1'`、`rrm_beacon_report='1'`。
+- **802.11v（BSS 过渡管理 WNM）**：写入 `ieee80211v='1'`、`bss_transition='1'`、`wnm_sleep_mode='1'`、`time_advertisement='2'`。
+- **老旧 2.4GHz 设备兼容模式**：可在「高级选项」中开启 **「仅 5GHz/6GHz 开启 802.11r」**，让 2.4GHz 仅保留 802.11k/v，避免早期智能插座/摄像头等设备无法连接。
+- **关闭清理**：关闭总开关或卸载时，自动清理上述漫游参数并执行 `uci commit wireless && wifi reload`。
+
+---
+
+## 目录结构
+
+```text
+luci-app-simplemesh/
+├── LICENSE
+├── Makefile
+├── install.sh
+├── uninstall.sh
+├── README.md
+├── htdocs/
+│   └── luci-static/
+│       └── resources/
+│           └── view/
+│               └── simplemesh.js
+└── root/
+    ├── etc/
+    │   ├── config/
+    │   │   └── simplemesh
+    │   ├── init.d/
+    │   │   └── simplemesh
+    │   └── uci-defaults/
+    │       └── 99-luci-app-simplemesh
+    └── usr/
+        ├── bin/
+        │   └── simplemesh-apply
+        └── share/
+            ├── luci/
+            │   └── menu.d/
+            │       └── luci-app-simplemesh.json
+            └── rpcd/
+                └── acl.d/
+                    └── luci-app-simplemesh.json
+```
+
+---
+
 ## 替换精简版 `wpad-basic`（如页面提示警告）
 
 OpenWrt 官方默认固件通常预装 `wpad-basic-mbedtls`（或 `wpad-basic-wolfssl`），缺少完整的 802.11k/v 支持。通过 SSH 执行以下命令即可替换为完整版：
@@ -110,3 +117,9 @@ apk del wpad-basic-mbedtls
 apk add wpad-mbedtls
 reboot
 ```
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源发布。
