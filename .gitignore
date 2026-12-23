@@ -2,3 +2,10 @@
 *.tmp
 .DS_Store
 Thumbs.db
+DESIGN-gemini.md
+.codegraph/
+dist/
+build/
+*.apk
+*.ipk
+*.tar.gz

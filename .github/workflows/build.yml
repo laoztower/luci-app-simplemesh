@@ -1,0 +1,104 @@
+name: Build ImmortalWrt 25.12 APK (luci-app-simplemesh)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Lint JSON, Shell, and LuCI JS syntax
+        run: |
+          set -e
+          for f in $(find . -name '*.json' -not -path './.git/*'); do
+            python3 -m json.tool "$f" > /dev/null
+            echo "JSON OK: $f"
+          done
+          for f in install.sh uninstall.sh root/etc/init.d/simplemesh root/etc/uci-defaults/99-luci-app-simplemesh root/usr/bin/simplemesh-apply; do
+            sh -n "$f"
+            echo "SH OK: $f"
+          done
+          for f in $(find htdocs -name '*.js'); do
+            node --check "$f"
+            echo "JS OK: $f"
+          done
+
+      - name: Install SDK build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            build-essential clang flex bison gawk gcc-multilib g++-multilib \
+            gettext git libncurses5-dev libssl-dev python3-setuptools \
+            rsync swig unzip zlib1g-dev file wget zstd
+
+      - name: Download ImmortalWrt 25.12.2 SDK
+        run: |
+          SDK_URL="https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic/immortalwrt-sdk-25.12.2-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst"
+          wget -q "$SDK_URL" -O /tmp/sdk.tar.zst
+          mkdir -p /tmp/sdk
+          tar --zstd -xf /tmp/sdk.tar.zst -C /tmp/sdk --strip-components=1
+          rm -f /tmp/sdk.tar.zst
+
+      - name: Compile luci-app-simplemesh (.apk)
+        working-directory: /tmp/sdk
+        run: |
+          set -e
+          ./scripts/feeds update base packages luci
+          ./scripts/feeds install -a -p luci
+          mkdir -p package/luci-app-simplemesh
+          cp -a "$GITHUB_WORKSPACE/Makefile" "$GITHUB_WORKSPACE/htdocs" "$GITHUB_WORKSPACE/root" package/luci-app-simplemesh/
+          find package/luci-app-simplemesh -type d -exec chmod 0755 {} +
+          find package/luci-app-simplemesh -type f -exec chmod 0644 {} +
+          chmod 0755 \
+            package/luci-app-simplemesh/root/etc/init.d/simplemesh \
+            package/luci-app-simplemesh/root/etc/uci-defaults/99-luci-app-simplemesh \
+            package/luci-app-simplemesh/root/usr/bin/simplemesh-apply
+          printf 'CONFIG_SIGNED_PACKAGES=n\nCONFIG_PACKAGE_luci-app-simplemesh=m\n' >> .config
+          make defconfig
+          make package/luci-app-simplemesh/compile V=s -j$(nproc)
+
+      - name: Package artifacts (.apk & universal .tar.gz)
+        run: |
+          set -e
+          mkdir -p dist
+          APK_FILES=$(find /tmp/sdk/bin/packages -type f -name 'luci-app-simplemesh*.apk')
+          test -n "$APK_FILES"
+          for f in $APK_FILES; do
+            test -s "$f"
+            cp -f "$f" dist/
+          done
+          STAGE=$(mktemp -d)
+          mkdir -p "$STAGE/luci-app-simplemesh"
+          cp -a Makefile README.md LICENSE install.sh uninstall.sh htdocs root "$STAGE/luci-app-simplemesh/"
+          find "$STAGE/luci-app-simplemesh" -type d -exec chmod 0755 {} +
+          find "$STAGE/luci-app-simplemesh" -type f -exec chmod 0644 {} +
+          chmod 0755 \
+            "$STAGE/luci-app-simplemesh/install.sh" \
+            "$STAGE/luci-app-simplemesh/uninstall.sh" \
+            "$STAGE/luci-app-simplemesh/root/etc/init.d/simplemesh" \
+            "$STAGE/luci-app-simplemesh/root/etc/uci-defaults/99-luci-app-simplemesh" \
+            "$STAGE/luci-app-simplemesh/root/usr/bin/simplemesh-apply"
+          tar --owner=0 --group=0 -czf dist/simplemesh-universal-1.0.0.tar.gz -C "$STAGE" luci-app-simplemesh
+          rm -rf "$STAGE"
+          ls -lh dist/
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: simplemesh-25.12-packages
+          path: dist/*
+
+      - name: Publish GitHub Release on Tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
